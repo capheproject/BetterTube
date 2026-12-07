@@ -1,5 +1,9 @@
 package com.github.libretube.services
 
+import com.github.libretube.util.LiveStreams
+
+import androidx.media3.exoplayer.dash.DashMediaSource
+
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
@@ -142,17 +146,35 @@ open class OnlinePlayerService : AbstractPlayerService() {
         // start loading the video info while keeping a reference to the job
         // so that it can be canceled once a different video is loaded
         fetchVideoInfoJob = scope.launch {
-            streams = withContext(Dispatchers.IO) {
-                try {
-                    MediaServiceRepository.instance.getStreams(videoId).let {
-                        DeArrowUtil.deArrowStreams(it, videoId)
+            var waitedForStartMs = 0L
+            while (true) {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        MediaServiceRepository.instance.getStreams(videoId).let {
+                            DeArrowUtil.deArrowStreams(it, videoId)
+                        }
                     }
-                } catch (e: Exception) {
-                    Log.e(TAG(), e.stackTraceToString())
-                    toastFromMainDispatcher(e.localizedMessage.orEmpty())
-                    return@withContext null
                 }
-            } ?: return@launch
+                val error = result.exceptionOrNull()
+                if (error == null) {
+                    streams = result.getOrNull()
+                    break
+                }
+                Log.e(TAG(), error.stackTraceToString())
+                // a scheduled livestream or premiere that hasn't started yet: say when it starts
+                // and keep checking, so it plays as soon as it goes live
+                if (LiveStreams.isUpcoming(error) && waitedForStartMs < LiveStreams.MAX_WAIT_MS) {
+                    if (waitedForStartMs == 0L) {
+                        toastFromMainDispatcher(LiveStreams.upcomingMessage(this@OnlinePlayerService, error))
+                    }
+                    delay(LiveStreams.RECHECK_MS)
+                    waitedForStartMs += LiveStreams.RECHECK_MS
+                    continue
+                }
+                toastFromMainDispatcher(error.localizedMessage.orEmpty())
+                return@launch
+            }
+            if (streams == null) return@launch
 
             streams?.toStreamItem(videoId)?.let {
                 // save the current stream to the queue
@@ -182,8 +204,10 @@ open class OnlinePlayerService : AbstractPlayerService() {
     }
 
     private fun configurePlayer(seekToPositionMs: Long) {
-        // seek to the previous position if available
-        if (seekToPositionMs != 0L) {
+        // seek to the previous position if available (a livestream starts at the live edge)
+        if (streams?.isLive == true) {
+            // nothing to restore
+        } else if (seekToPositionMs != 0L) {
             exoPlayer?.seekTo(seekToPositionMs)
         } else if (watchPositionsEnabled) {
             scope.launch(Dispatchers.IO) {
@@ -258,7 +282,8 @@ open class OnlinePlayerService : AbstractPlayerService() {
 
             setStreamSource()
             exoPlayer?.apply {
-                seekTo(positionMs)
+                // a livestream picks up at the live edge (an old position may have left the window)
+                if (streams?.isLive == true) seekToDefaultPosition() else seekTo(positionMs)
                 playWhenReady = true
                 prepare()
             }
@@ -280,6 +305,24 @@ open class OnlinePlayerService : AbstractPlayerService() {
         val streams = streams ?: return
 
         when {
+            // LIVE: HLS first, then YouTube's live DASH manifest (SABR and the generated DASH
+            // manifest don't support livestreams; before, a livestream without an HLS link failed)
+            streams.isLive && (streams.hls != null || !streams.dash.isNullOrBlank()) -> {
+                val mediaSource = if (streams.hls != null) {
+                    HlsMediaSource.Factory(DefaultDataSource.Factory(this))
+                        .setPlaylistParserFactory(YoutubeHlsPlaylistParser.Factory())
+                        .createMediaSource(
+                            createMediaItem(streams.hls.toUri(), MimeTypes.APPLICATION_M3U8, streams)
+                        )
+                } else {
+                    DashMediaSource.Factory(DefaultDataSource.Factory(this))
+                        .createMediaSource(
+                            createMediaItem(streams.dash!!.toUri(), MimeTypes.APPLICATION_MPD, streams)
+                        )
+                }
+                exoPlayer?.setMediaSource(mediaSource)
+                return
+            }
             // SABR
             // skip SABR for livestreams, as the player impl has no support for it
             !streams.isLive && streams.serverAbrStreamingUrl != null && streams.videoPlaybackUstreamerConfig != null -> {
@@ -343,17 +386,14 @@ open class OnlinePlayerService : AbstractPlayerService() {
                 exoPlayer?.setMediaSource(MergingMediaSource(*mediaSources.toTypedArray()))
                 return
             }
-            // DASH
+            // DASH (livestreams are handled above)
             !streams.isLive && streams.videoStreams.any { it.url?.startsWith("sabr://") != true } -> {
-                // only use the dash manifest generated by YT if either it's a livestream or no other source is available
-                val dashUri =
-                    if (streams.isLive && !streams.dash.isNullOrBlank()) {
-                            streams.dash.toUri()
-                    } else {
-                        PlayerHelper.createDashSource(streams.copy(videoStreams = streams.videoStreams.filter {
-                            it.url?.startsWith("sabr://") != true
-                        }), this)
-                    }
+                val dashUri = PlayerHelper.createDashSource(
+                    streams.copy(videoStreams = streams.videoStreams.filter {
+                        it.url?.startsWith("sabr://") != true
+                    }),
+                    this
+                )
 
                 val mediaItem = createMediaItem(dashUri, MimeTypes.APPLICATION_MPD, streams)
                 exoPlayer?.setMediaItem(mediaItem)

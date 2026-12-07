@@ -43,6 +43,11 @@ Want the very latest changes? Every push is also built by GitHub Actions: open t
 
 ## Changelog
 
+### v0.3.9
+- Livestreams play while live (HLS, then YouTube's live DASH manifest), starting at the live point
+- Scheduled streams and premieres: shows when it starts and plays as soon as it goes live
+- Live videos detected from YouTube's own flag
+
 ### v0.3.8
 - Dock 2.5% lower; slightly more space between the dock and the mini player
 - Audio player: gear icon like the video player; menu: Watch later, Download, Share, Playback speed

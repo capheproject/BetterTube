@@ -596,6 +596,8 @@
     <string name="player_colors_from_video_summary">In the audio player, the play button and progress bar take the colours of the video\'s artwork instead of the accent colour</string>
     <string name="watch_later">Watch later</string>
     <string name="download_started">Download started</string>
+    <string name="live_scheduled">This stream hasn’t started yet. It will play as soon as it goes live.</string>
+    <string name="live_scheduled_reason">Scheduled: %1$s It will play as soon as it goes live.</string>
     <string name="download_format_unavailable">Couldn’t download: the chosen format isn’t available any more. Try again.</string>
     <string name="download_queued">Queued</string>
     <string name="pause_all">Pause downloads</string>

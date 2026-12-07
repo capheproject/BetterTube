@@ -309,6 +309,9 @@ class NewPipeMediaServiceRepository : MediaServiceRepository {
             license = resp.licence,
             hls = resp.hlsUrl,
             dash = resp.dashMpdUrl,
+            // live right now (the duration is 0 for these too, but not reliably)
+            livestream = resp.streamType == org.schabi.newpipe.extractor.stream.StreamType.LIVE_STREAM ||
+                resp.streamType == org.schabi.newpipe.extractor.stream.StreamType.AUDIO_LIVE_STREAM,
             tags = resp.tags,
             metaInfo = resp.metaInfo.map {
                 MetaInfo(
